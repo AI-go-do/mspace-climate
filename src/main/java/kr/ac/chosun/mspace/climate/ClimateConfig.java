@@ -38,6 +38,7 @@ import kr.ac.chosun.mspace.climate.application.RoomAnalyzer;
 import kr.ac.chosun.mspace.climate.application.RoomSimulator;
 import kr.ac.chosun.mspace.climate.application.SensorRegistry;
 import kr.ac.chosun.mspace.climate.domain.AnomalyDetector;
+import kr.ac.chosun.mspace.climate.domain.SoonRule;
 import kr.ac.chosun.mspace.climate.domain.BaselineCalculator;
 import kr.ac.chosun.mspace.climate.domain.Forecaster;
 import kr.ac.chosun.mspace.climate.domain.TrendForecaster;
@@ -91,10 +92,22 @@ class ClimateConfig {
         return weight > 0 ? new kr.ac.chosun.mspace.climate.domain.BlendForecaster(gru, trend, weight) : gru;
     }
 
+    /**
+     * "곧 넘음" 보조 규칙(CO2처럼 위 경계가 고정인 지표만). README "예측 모델 비교" 31판: 경계 20ppm 밑에 3분 머물면 미리 알림,
+     * 1분 5ppm 넘게 급상승 중이면 7분 안일 때만. 0이면 끔
+     */
     @Bean
-    RoomAnalyzer roomAnalyzer(ClimateProperties p, Forecaster forecaster, Clock clock) {
+    SoonRule soonRule(@org.springframework.beans.factory.annotation.Value("${climate.soon.near-band:0}") double nearBand,
+                      @org.springframework.beans.factory.annotation.Value("${climate.soon.near-minutes:0}") int nearMinutes,
+                      @org.springframework.beans.factory.annotation.Value("${climate.soon.steep-slope:0}") double steepSlope,
+                      @org.springframework.beans.factory.annotation.Value("${climate.soon.steep-eta:0}") int steepEta) {
+        return new SoonRule(nearBand, nearMinutes, steepSlope, steepEta);
+    }
+
+    @Bean
+    RoomAnalyzer roomAnalyzer(ClimateProperties p, Forecaster forecaster, SoonRule soon, Clock clock) {
         return new RoomAnalyzer(p, new BaselineCalculator(SEOUL, p.k(), p.minSamples()), forecaster,
-                new AnomalyDetector(p.lead(), p.stuck()), clock);
+                new AnomalyDetector(p.lead(), p.stuck(), soon), clock);
     }
 
     @Bean
