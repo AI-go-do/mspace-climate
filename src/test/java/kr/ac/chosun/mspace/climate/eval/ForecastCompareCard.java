@@ -29,6 +29,7 @@ import kr.ac.chosun.mspace.climate.domain.Metric;
 import kr.ac.chosun.mspace.climate.domain.MetricHistory;
 import kr.ac.chosun.mspace.climate.domain.MetricRule;
 import kr.ac.chosun.mspace.climate.domain.Sample;
+import kr.ac.chosun.mspace.climate.domain.SoonRule;
 import kr.ac.chosun.mspace.climate.domain.TrendForecaster;
 
 /**
@@ -68,10 +69,31 @@ public final class ForecastCompareCard {
     }
 
     /** 한 판의 설정. 판마다 앞 판에서 하나만 바꾼다 */
-    record Round(String name, Forecaster forecaster, int lead, int confirm, double margin, int truthRun) {
+    record Round(String name, Forecaster forecaster, int lead, int confirm, double margin, int truthRun,
+                 SoonRule soon) {
 
         Round(String name, Forecaster forecaster, int lead) {
             this(name, forecaster, lead, 1, 0, 1);
+        }
+
+        Round(String name, Forecaster forecaster, int lead, int confirm, double margin, int truthRun) {
+            this(name, forecaster, lead, confirm, margin, truthRun, SoonRule.NONE);
+        }
+
+        /** near: 최근 3분 평균이 ppm 이상으로 minutes분 이어지고 내려가는 중이 아니면 "곧 넘음" (climate.soon.near-*) */
+        Round near(double ppm, int minutes) {
+            return new Round(name, forecaster, lead, confirm, margin, truthRun,
+                    new SoonRule(LIMIT - ppm, minutes, soon.steepSlope(), soon.steepEta()));
+        }
+
+        /** steep: 1분에 slope ppm 넘게 가파르게 오를 때는 eta분 안일 때만 "곧 넘음" (climate.soon.steep-*) */
+        Round steep(double slope, int eta) {
+            return new Round(name, forecaster, lead, confirm, margin, truthRun,
+                    new SoonRule(soon.nearBand(), soon.nearMinutes(), slope, eta));
+        }
+
+        Round named(String n) {
+            return new Round(n, forecaster, lead, confirm, margin, truthRun, soon);
         }
     }
 
@@ -124,6 +146,23 @@ public final class ForecastCompareCard {
                 new Round("15 7판 + 예측 최고가 1010 넘을 때만", gru, 10, 1, 10, 1),
                 new Round("16 7판 + 직선 25% 섞기", new BlendForecaster(gru, trend, 0.25), 10),
                 new Round("17 (참고) 16판, 정답을 3번 연속 넘음으로", new BlendForecaster(gru, trend, 0.25), 10, 1, 0, 3));
+        Round r16 = rounds.get(16);
+        List<Round> more = new ArrayList<>();
+        int no = 18;
+        for (double ppm : new double[] {970, 980, 990}) {
+            for (int min : new int[] {1, 3, 5}) {
+                more.add(r16.near(ppm, min).named(no++ + " 16판 + %.0f 넘게 %d분 머물면".formatted(ppm, min)));
+            }
+        }
+        for (double sl : new double[] {5, 8}) {
+            for (int eta : new int[] {5, 7}) {
+                more.add(r16.steep(sl, eta).named(no++ + " 16판 + 1분 %.0fppm 넘게 오르면 %d분 안일 때만".formatted(sl, eta)));
+            }
+        }
+        more.add(r16.near(980, 3).steep(5, 7).named(no++ + " 16판 + 980 넘게 3분 머물면 + 1분 5ppm 넘게 오르면 7분 안일 때만"));
+        more.add(r16.near(980, 3).steep(5, 5).named(no++ + " 16판 + 980 넘게 3분 머물면 + 1분 5ppm 넘게 오르면 5분 안일 때만"));
+        rounds = new ArrayList<>(rounds);
+        rounds.addAll(more);
         for (Round r : rounds) {
             if (args.length > 0 && !r.name().startsWith(args[0] + " ")) {
                 continue;
@@ -205,7 +244,7 @@ public final class ForecastCompareCard {
         Duration lead = Duration.ofMinutes(round.lead());
         MetricRule rule = new MetricRule(null, LIMIT, 150, 400, true, null);
         BaselineCalculator baselines = new BaselineCalculator(SEOUL, 2.5, 30);
-        AnomalyDetector detector = new AnomalyDetector(lead, Duration.ofMinutes(20));
+        AnomalyDetector detector = new AnomalyDetector(lead, Duration.ofMinutes(20), round.soon());
         Duration every = Duration.ofMinutes(30);
         int crossings = 0;
         int early = 0;

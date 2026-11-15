@@ -93,7 +93,9 @@ public final class SimDayCard {
         var gru = kr.ac.chosun.mspace.climate.adapter.out.model.GruForecaster.load(SimDayCard.class.getClassLoader(), trend, SEOUL);
         RoomAnalyzer analyzer = new RoomAnalyzer(props, new BaselineCalculator(SEOUL, 2.5, 30),
                 gru == null ? trend : new kr.ac.chosun.mspace.climate.domain.BlendForecaster(gru, trend, 0.25),
-                new AnomalyDetector(Duration.ofMinutes(10), Duration.ofMinutes(20)), clock);
+                new AnomalyDetector(Duration.ofMinutes(10), Duration.ofMinutes(20),
+                        Boolean.getBoolean("noSoon") ? kr.ac.chosun.mspace.climate.domain.SoonRule.NONE
+                                : new kr.ac.chosun.mspace.climate.domain.SoonRule(20, 3, 5, 7)), clock);   // dev와 같은 climate.soon (3부 31판)
         DecisionBook book = new DecisionBook(500);
         Set<String> seen = new HashSet<>();
         Map<String, Integer> byKind = new TreeMap<>();

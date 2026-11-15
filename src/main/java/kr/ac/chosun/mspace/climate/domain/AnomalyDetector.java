@@ -17,12 +17,21 @@ import java.util.List;
  */
 public final class AnomalyDetector {
 
+    /** near 규칙의 평균 길이(예측선 출발점과 같은 3분) */
+    static final int NEAR_AVG_MINUTES = 3;
+
     private final Duration lead;
     private final Duration stuck;
+    private final SoonRule soon;
 
     public AnomalyDetector(Duration lead, Duration stuck) {
+        this(lead, stuck, SoonRule.NONE);
+    }
+
+    public AnomalyDetector(Duration lead, Duration stuck, SoonRule soon) {
         this.lead = lead;
         this.stuck = stuck;
+        this.soon = soon == null ? SoonRule.NONE : soon;
     }
 
     public List<Finding> detect(Metric metric, List<Sample> recent, Baseline b, Forecast f, MetricRule rule,
@@ -34,6 +43,11 @@ public final class AnomalyDetector {
         Sample last = recent.get(recent.size() - 1);
         double v = last.value();
         String name = label(metric);
+        boolean fixed = rule != null && rule.fixedUpper() && b.upper() != null;
+        if (fixed && soon.steep() && f.etaMinutes() != null && f.towards() == Forecast.Boundary.UPPER
+                && f.slopePerMinute() > soon.steepSlope() && f.etaMinutes() > soon.steepEta()) {
+            f = new Forecast(f.slopePerMinute(), null, null, f.points(), f.method());
+        }
         if (b.upper() != null && v >= b.upper()) {
             out.add(new Finding(Finding.Kind.OVER, metric,
                     "%s %s%s, 이 방 기준 %s%s를 넘었어요".formatted(name, metric.format(v), metric.unit(), metric.format(b.upper()), metric.unit()),
@@ -49,6 +63,11 @@ public final class AnomalyDetector {
                             metric.formatRate(f.slopePerMinute()), metric.unit(), up ? "오르는" : "내리는", f.etaMinutes(),
                             metric.format(up ? b.upper() : b.lower()), metric.unit()),
                     f.etaMinutes()));
+        } else if (fixed && soon.near() && f.slopePerMinute() >= 0 && staysNear(recent, b.upper() - soon.nearBand(), now)) {
+            out.add(new Finding(Finding.Kind.RISING_SOON, metric,
+                    "%s %s%s, 기준 %s%s 바로 밑에 %d분째 머물러요. 곧 넘을 것 같아요".formatted(name, metric.format(v), metric.unit(),
+                            metric.format(b.upper()), metric.unit(), soon.nearMinutes()),
+                    (int) lead.toMinutes()));
         }
         if (recent.size() >= 2) {
             Sample prev = recent.get(recent.size() - 2);
@@ -68,6 +87,30 @@ public final class AnomalyDetector {
                             metric.unit()), null));
         }
         return out;
+    }
+
+    /** 최근 nearMinutes분 동안 매분 "그때까지 3분 평균"이 floor 이상이었나 */
+    boolean staysNear(List<Sample> recent, double floor, Instant now) {
+        for (int k = 0; k < soon.nearMinutes(); k++) {
+            Instant to = now.minus(Duration.ofMinutes(k));
+            Instant from = to.minus(Duration.ofMinutes(NEAR_AVG_MINUTES));
+            double sum = 0;
+            int n = 0;
+            for (int i = recent.size() - 1; i >= 0; i--) {
+                Sample s = recent.get(i);
+                if (!s.at().isAfter(from)) {
+                    break;
+                }
+                if (!s.at().isAfter(to)) {
+                    sum += s.value();
+                    n++;
+                }
+            }
+            if (n == 0 || sum / n < floor) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static String label(Metric m) {
