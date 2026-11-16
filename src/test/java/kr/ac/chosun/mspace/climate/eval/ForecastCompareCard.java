@@ -40,7 +40,7 @@ import kr.ac.chosun.mspace.climate.domain.TrendForecaster;
  *   <li>맞추기용({@code -Ddata=}): 실습 저장소 raw/influx에서 같은 센서 3개를 8/26~10/21로 꺼낸 것. 모델 시험 기간이라 학습엔 안 씀.
  *       7판부터는 이 기간 점수로만 고르고, 확인용 점수는 고른 뒤에 본다</li>
  * </ul>
- * 점수: 1000ppm 넘은 첫 분을 정답으로 미리 맞힘·늦음·놓침·헛알림, 그리고 5분마다 15분·30분 뒤 CO2 오차(평균 절대 오차).
+ * 점수: 1000ppm 넘은 첫 분을 정답으로 미리 맞힘·늦음·놓침·헛알림, 그리고 5분마다 10분·15분·30분 뒤 CO2 오차(평균 절대 오차).
  * {@code -Ddetail=1}이면 헛알림·늦음마다 앞뒤 30분 값을 찍는다.
  * 실행: {@code java -cp target/classes:target/test-classes:$(cat cp.txt) kr.ac.chosun.mspace.climate.eval.ForecastCompareCard [판 번호]}
  */
@@ -51,7 +51,7 @@ public final class ForecastCompareCard {
     static final Map<String, Integer> SPOTS = Map.of("후면 오른쪽", 1, "전방 좌측", 2, "후방 우측", 3);
 
     record Score(String name, int crossings, int early, int late, int missed, int alerts, int falseAlerts,
-                 double medianLead, double mae15, double mae30, int gruShare, int judged) {
+                 double medianLead, double mae10, double mae15, double mae30, int gruShare, int judged) {
 
         double recall() {
             return crossings == 0 ? 0 : 100.0 * early / crossings;
@@ -112,8 +112,8 @@ public final class ForecastCompareCard {
         if (last == null || gru == null) {
             throw new IllegalStateException("모델 파일 없음");
         }
-        System.out.println("| 예측 | 넘음 | 미리 맞힘 | 늦음 | 놓침 | 미리 알림 | 헛알림 | 미리 맞힘률 | 미리 알림 정확도 | 균형 점수 | 몇 분 전(중앙) | 15분 뒤 CO2 오차 | 30분 뒤 CO2 오차 | 모델이 낸 비율 |");
-        System.out.println("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        System.out.println("| 예측 | 넘음 | 미리 맞힘 | 늦음 | 놓침 | 미리 알림 | 헛알림 | 미리 맞힘률 | 미리 알림 정확도 | 균형 점수 | 몇 분 전(중앙) | 10분 뒤 CO2 오차 | 15분 뒤 CO2 오차 | 30분 뒤 CO2 오차 | 모델이 낸 비율 |");
+        System.out.println("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         Forecaster both = new Forecaster() {
             @Override
             public Forecast forecast(List<Sample> recent, Baseline b, Instant now) {
@@ -169,9 +169,9 @@ public final class ForecastCompareCard {
             }
             long t0 = System.nanoTime();
             Score s = score(data, r);
-            System.out.printf("| %s | %d | %d | %d | %d | %d | %d | %.0f%% | %.0f%% | %.0f | %.0f분 | %.1fppm | %.1fppm | %.0f%% |%n",
+            System.out.printf("| %s | %d | %d | %d | %d | %d | %d | %.0f%% | %.0f%% | %.0f | %.0f분 | %.1fppm | %.1fppm | %.1fppm | %.0f%% |%n",
                     s.name(), s.crossings(), s.early(), s.late(), s.missed(), s.alerts(), s.falseAlerts(), s.recall(),
-                    s.precision(), s.balance(), s.medianLead(), s.mae15(), s.mae30(),
+                    s.precision(), s.balance(), s.medianLead(), s.mae10(), s.mae15(), s.mae30(),
                     s.judged() == 0 ? 0 : 100.0 * s.gruShare() / s.judged());
             System.err.printf("%s %.1f초%n", s.name(), (System.nanoTime() - t0) / 1e9);
         }
@@ -255,6 +255,8 @@ public final class ForecastCompareCard {
         int gruShare = 0;
         int judged = 0;
         List<Double> leads = new ArrayList<>();
+        double err10 = 0;
+        int n10 = 0;
         double err15 = 0;
         double err30 = 0;
         int n15 = 0;
@@ -312,7 +314,7 @@ public final class ForecastCompareCard {
                                 f.points().isEmpty() ? "" : "15분 %.0f".formatted(f.points().get(Math.min(2, f.points().size() - 1)).value())));
                     }
                 }
-                // 5분마다 15·30분 뒤 오차 (예측선 점 중 그 시각에 가장 가까운 점, 실제 1분 값과)
+                // 5분마다 10·15·30분 뒤 오차 (예측선 점 중 그 시각에 가장 가까운 점, 실제 1분 값과)
                 if (now.getEpochSecond() / 60 % 5 == 0 && !f.points().isEmpty()) {
                     for (Sample p : f.points()) {
                         double ahead = Duration.between(at, p.at()).toSeconds() / 60.0;
@@ -320,7 +322,10 @@ public final class ForecastCompareCard {
                         if (actual == null) {
                             continue;
                         }
-                        if (Math.abs(ahead - 15) < 2.5) {
+                        if (Math.abs(ahead - 10) < 2.5) {
+                            err10 += Math.abs(p.value() - actual);
+                            n10++;
+                        } else if (Math.abs(ahead - 15) < 2.5) {
                             err15 += Math.abs(p.value() - actual);
                             n15++;
                         } else if (Math.abs(ahead - 30) < 2.5) {
@@ -366,7 +371,7 @@ public final class ForecastCompareCard {
         }
         leads.sort(Double::compare);
         return new Score(name, crossings, early, late, missed, alerts, falseAlerts,
-                leads.isEmpty() ? 0 : leads.get(leads.size() / 2), n15 == 0 ? 0 : err15 / n15, n30 == 0 ? 0 : err30 / n30,
+                leads.isEmpty() ? 0 : leads.get(leads.size() / 2), n10 == 0 ? 0 : err10 / n10, n15 == 0 ? 0 : err15 / n15, n30 == 0 ? 0 : err30 / n30,
                 gruShare, judged);
     }
 }
