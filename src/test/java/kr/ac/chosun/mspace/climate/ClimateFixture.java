@@ -32,6 +32,7 @@ public final class ClimateFixture {
     public final ClimateFacade facade;
     public final AlertLog alerts;
     public final DecisionBook decisions;
+    public final RoomAnalyzer analyzer;
     public final ClimateAgent agent;
     public final ReadingIntake intake;
     /** intake가 화면에 알린 값: "방:출처" */
@@ -50,7 +51,7 @@ public final class ClimateFixture {
         this.facade = new ClimateFacade(appliances, props.holdManual(), 100, clock);
         this.alerts = new AlertLog(props.alertEvery(), 100, a -> { }, clock);
         this.decisions = new DecisionBook(50);
-        var analyzer = new RoomAnalyzer(props, new BaselineCalculator(ZoneId.of("Asia/Seoul"), 2.5, 30),
+        this.analyzer = new RoomAnalyzer(props, new BaselineCalculator(ZoneId.of("Asia/Seoul"), 2.5, 30),
                 new TrendForecaster(Duration.ofMinutes(30), 5),
                 new AnomalyDetector(Duration.ofMinutes(15), Duration.ofMinutes(20)), clock);
         this.agent = new ClimateAgent(store, analyzer, facade, alerts, props, clock, decisions, false);
