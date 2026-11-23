@@ -156,6 +156,18 @@ class CoreSensorFeedTest {
                 feed.simulated(state(2, 600, true), T0.plusSeconds(s), true, true);
             }
         }).doesNotThrowAnyException();
+        assertThat(got).isNotEmpty();            // 거절당해도 계속 보내 봤다(끄지 않음)
+
+        // core가 다시 받아 주면 그다음 값부터 그대로 들어간다
+        status = 200;
+        synchronized (got) {
+            got.clear();
+        }
+        for (int s = 61; s <= 90; s++) {
+            feed.simulated(state(2, 640, true), T0.plusSeconds(s), true, true);
+        }
+        assertThat(got).isNotEmpty();
+        assertThat(got).anyMatch(g -> g.auth().equals("Bearer t2"));
 
         core.stop(0);
         var down = new CoreSensorFeed("http://127.0.0.1:1", Map.of(2, new CoreSensorFeed.Device("sensor-2", "t")),
